@@ -14,7 +14,7 @@ object Dependencies {
     val http4sPrometheus = "0.26.0"
     val http4s           = "0.23.39"
     val slf4j            = "2.0.20"
-    val pureConfig       = "0.17.10"
+    val pureConfig       = "0.17.12"
 
     val weaver = "0.12.0"
 
