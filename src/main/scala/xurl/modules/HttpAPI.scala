@@ -31,7 +31,7 @@ abstract class HttpAPI[F[_]: Async] private (services: Services[F]) {
   lazy val httpApp: Resource[F, HttpApp[F]] =
     for {
       service <- PrometheusExportService.build[F]
-      metrics <- Prometheus.metricsOps[F](service.collectorRegistry, "xurl_http")
+      metrics <- Prometheus.metricsOps[F](service.prometheusRegistry, "xurl_http")
       router = Router(
         "/"            -> Metrics[F](metrics)(allRoutes),
         "/_prometheus" -> service.routes
