@@ -6,130 +6,121 @@
 
 ![Cats Friendly Badge](https://typelevel.org/cats/img/cats-badge-tiny.png) 
 
-yet another link shortener service but purely functional.
+An HTTP URL shortener built with Scala and functional programming libraries.
 
-## tech stack
+## Stack
 
-| library     | version  |
-|-------------|----------|
-| cats        | 2.13.0   |
-| cats-effect | 3.7.0    |
-| http4s      | 0.23.34  |
-| skunk       | 1.0.0    |
-| redis4cats  | 2.0.3    |
-| play-json   | 3.0.6    |
-| weaver      | 0.12.0   |
+| Component | Version |
+|-----------|---------|
+| Scala | 2.13.18 |
+| Cats | 2.13.0 |
+| Cats Effect | 3.7.1 |
+| Refined | 0.11.4 |
+| http4s | 0.23.39 |
+| http4s Play JSON | 0.23.16 |
+| http4s Prometheus metrics | 0.26.0 |
+| Skunk | 1.0.0 |
+| redis4cats | 2.0.6 |
+| Play JSON | 3.0.6 |
+| PureConfig | 0.17.12 |
+| SLF4J Simple | 2.0.20 |
+| Weaver (tests) | 0.13.2 |
 
-## testing
+## Run locally
 
-before running tests, make sure your containers running:
-`docker-compose up -d`
+The application uses PostgreSQL and Redis. Start those services with Docker Compose; PostgreSQL initializes its schema from `ci/ddl`:
 
-use `sbt test` command to run unit tests, `sbt it:test` for integration tests.
-instead, you can use `sbt ci` alias which runs scalafmt and scalafix checker against `src/{main, test, it}` then runs both cases.
+```bash
+docker compose up -d postgres redis
+sbt run
+```
 
-## build and run
+The server listens on `http://localhost:8888`. Defaults are defined in `src/main/resources/application.conf`:
 
-after running `sbt pack`, you will see there is an executable shell located in `target/pack/bin/xurl`. you can easily run the application by just calling this file.
+| Setting | Default |
+|---------|---------|
+| HTTP host / port | `*` / `8888` |
+| PostgreSQL host / port | `localhost` / `5432` |
+| PostgreSQL database / user | `xurl` / `postgres` |
+| PostgreSQL password | `postgres` |
+| Redis URL | `redis://localhost` |
+| Cache expiration | `24 h` |
 
-## endpoints
+Change `application.conf` for other local or deployment settings. The PostgreSQL credentials shown here are development defaults.
 
-- `GET /_health`
+## Test and package
 
-Returns the statuses of storage and cache services. Example response:
+Unit tests do not require running services. Integration tests use PostgreSQL and Redis:
 
-```json
-{
+```bash
+sbt test
+docker compose up -d postgres redis
+sbt it:test
+```
+
+`sbt ci` runs Scalafix and Scalafmt checks, then unit and integration tests; start PostgreSQL and Redis before running it.
+
+To stage a runnable distribution:
+
+```bash
+sbt Universal/stage
+./target/universal/stage/bin/xurl
+```
+
+The application still needs PostgreSQL and Redis when launched from the staged distribution.
+
+## HTTP API
+
+- `GET /_health` reports the status of PostgreSQL and Redis:
+
+  ```json
+  {
     "storage": true,
     "cache": true
-}
-```
+  }
+  ```
 
-- `GET /api/v1/urls`
+- `GET /api/v1/urls?offset=0&limit=10` lists shortened URLs. `offset` defaults to `0` and `limit` to `10`.
+- `GET /api/v1/urls/{code}` returns one URL, or `404` if the code is unknown.
+- `POST /api/v1/urls` creates a short URL and returns `201 Created`:
 
-Returns all stored urls in database. Example response:
+  ```bash
+  curl -i -X POST http://localhost:8888/api/v1/urls \
+    -H 'Content-Type: application/json' \
+    -d '{"url":"https://example.com"}'
+  ```
 
-```json
-[
-    {
-        "code": "Fb",
-        "address": "https://httpbin.org/get?from=xurl2",
-        "hit": 0,
-        "created_at": "2021-12-14T16:03:00.968752"
-    }
-]
-```
-
-- `GET /api/v1/urls/<code>`
-
-Returns the detail for a given code:
-
-```json
-{
+  ```json
+  {
     "code": "Fb",
-    "address": "https://httpbin.org/get?from=xurl2",
+    "address": "https://example.com",
     "hit": 0,
-    "created_at": "2021-12-14T16:03:00.968752"
-}
-```
+    "created_at": "2026-01-15T12:30:00"
+  }
+  ```
 
-- `POST /v1/api/urls`
+- `GET /{code}` permanently redirects to the original URL (`301 Moved Permanently`).
+- `GET /_prometheus/metrics` exposes Prometheus JVM and HTTP server metrics.
 
-Shortens the given url and stores in db.
+## Monitoring
 
-Example Request:
-```json
-{
-    "url": "https://httpbin.org/get?from=xurl2"
-}
-```
+Start the full local monitoring stack with `docker compose up -d`. This starts PostgreSQL, Redis, Prometheus, Grafana, and their exporters; the xurl application is started separately with `sbt run`.
 
-Example Response:
-```json
-{
-    "code": "Fb",
-    "address": "https://httpbin.org/get?from=xurl2",
-    "hit": 0,
-    "created_at": "2021-12-14T16:03:00.968752"
-}
-```
+- Grafana: `http://localhost:3000` (default credentials: `admin` / `admin`)
+- Grafana dashboard: `xurl`
+- Prometheus metrics: `http://localhost:8888/_prometheus/metrics`
 
-- `GET /<code>`
+Prometheus is configured to scrape the xurl process on the host at `host.docker.internal:8888`.
 
-Redirects the user to associated url for a given code.
+## Docker image
 
-- `GET /_prometheus/metrics`
+The Dockerfile builds a GraalVM native image:
 
-Exposes Prometheus-compatible JVM and server' metrics
-
-## grafana dashboard
-
-you can access the grafana dashboard of the xurl instance by visiting `http://localhost:3000`.
-
-the grafana' default credentials have been used so you can log in with **admin** for username and **admin** for password.
-
-the dashboard name is `xurl`, you can also take a look community-driven `postgres` and `redis` dashboards to see metrics of them. 
-
-## docker container
-
-after building a docker image for the project by using a command like `docker build . -t xurl:latest`, you should create a container using the host network since the configuration is not updated:
-```
+```bash
+docker build -t xurl:latest .
 docker run --rm --network host xurl:latest
 ```
 
-> graalvm native image causes a bug on the metrics endpoint that are used by prometheus, the relevant endpoint somehow returns 500 for requests.
+The example uses host networking so the container can reach PostgreSQL and Redis on the host using the default configuration. If using a different network setup, configure the database and Redis hosts in `application.conf` accordingly.
 
-## todo
-
-- basen character uniqueness tests
-- better logging
-- tracing
-- ~~metrics~~ [PR#13](https://github.com/brsyuksel/xurl/pull/13) [PR#17](https://github.com/brsyuksel/xurl/pull/17) [PR#18](https://github.com/brsyuksel/xurl/pull/18)
-- ~~healthcheck endpoint~~ [PR#2](https://github.com/brsyuksel/xurl/pull/2)
-- pagination
-- clear error messages
-- ~~github actions for ci~~ [PR#9](https://github.com/brsyuksel/xurl/pull/9)
-- scala 3
-- ~~graalvm native image~~ [PR#30](https://github.com/brsyuksel/xurl/pull/30)
-- [exp] buld native image with musl
-- ~~load testing~~ [PR#32](https://github.com/brsyuksel/xurl/pull/32)
+> Native-image builds have a known issue where the Prometheus metrics endpoint may return HTTP 500.
